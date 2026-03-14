@@ -1,0 +1,236 @@
+---
+title: "Unit 2 Module 1 assignment 4"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Unit 2 Module 1 assignment 4}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+```{r libraries}
+library(sf)
+library(dplyr)
+library(ggplot2)
+```
+## Task 1 - Read and Reproject Data
+```{r task1}
+roads <- st_read(system.file("extdata/roads.geojson", package = "sdadata"), quiet = TRUE)
+
+species_alb <- read.csv(system.file("extdata/species.csv", package = "sdadata")) |>
+  st_as_sf(coords = c("x", "y"), crs = 4326) |>
+  st_transform(crs = st_crs(roads))
+
+districts_alb <- st_read(system.file("extdata/districts.geojson", package = "sdadata"), quiet = TRUE) |>
+  st_transform(crs = st_crs(roads))
+
+```
+## Task 2 - Base R Map with sf::plot
+```{r task2, fig.align='center', fig.height=4, fig.width=6}
+# Set all four margins to 0 (bottom, left, top, right)
+par(mar = c(0, 0, 0, 0))
+
+# Layer 1: districts in grey as the base
+plot(st_geometry(districts_alb), col = "grey")
+
+# Layer 2: roads in red on top
+plot(st_geometry(roads), col = "red", add = TRUE)
+
+# Layer 3: species as blue plus/cross symbols on top
+plot(st_geometry(species_alb), col = "blue", pch = "+", add = TRUE)
+```
+
+## Task 3 - ggplot2 Map with geom_sf
+
+```{r task3, fig.align='center', fig.height=6, fig.width=5}
+ggplot() +
+  # Districts filled grey, no border lines
+  geom_sf(data = districts_alb, fill = "grey", color = NA) +
+  # Roads in red
+  geom_sf(data = roads, color = "red") +
+  # Species as blue plus signs, size 3
+  geom_sf(data = species_alb, color = "blue", pch = "+", size = 3) +
+  # White background instead of default grey
+  theme_bw()
+```
+
+## Task 4 - Find and Plot the Median Area District
+
+```{r task4, fig.align='center', fig.height=4, fig.width=6}
+# Add area column, sort by area, pick the middle row (median)
+median_dist <- districts_alb |>
+  mutate(area = as.numeric(st_area(geometry))) |>
+  arrange(area) |>
+  slice(ceiling(n() / 2))
+
+# margin of 1 at top (position 3) so title fits
+par(mar = c(0, 0, 1, 0))
+
+# All districts in grey
+plot(st_geometry(districts_alb), col = "grey")
+
+# Median district highlighted in khaki
+plot(st_geometry(median_dist), col = "khaki", add = TRUE)
+
+# Add title
+title("The median area district")
+```
+
+## Task 5 - 20 Closest Felidae Species to Median District Centroid
+
+```{r task5, fig.align='center', fig.height=4, fig.width=6}
+# Get the center point of the median district
+median_distp <- st_centroid(median_dist)
+
+# Filter for cats only, calculate distance to centroid, sort, keep top 20
+closest_20species <- species_alb |>
+  filter(family == "Felidae") |>
+  mutate(dist = as.numeric(st_distance(geometry, median_distp))) |>
+  arrange(dist) |>
+  slice(1:20)
+
+ggplot() +
+  # All districts in grey
+  geom_sf(data = districts_alb, fill = "grey", color = NA) +
+  # Median district in khaki
+  geom_sf(data = median_dist, fill = "khaki", color = NA) +
+  # Centroid as solid purple circle (shape 16)
+  geom_sf(data = median_distp, color = "purple", shape = 16, size = 3) +
+  # All species in blue
+  geom_sf(data = species_alb, color = "blue", size = 0.5) +
+  # 20 closest Felidae in red
+  geom_sf(data = closest_20species, color = "red", size = 2) +
+  theme_bw() +
+  # Zero margins
+  theme(plot.margin = margin(t = 0, r = 0, b = 0, l = 0, unit = "cm"))
+```
+
+## Task 6 - Create a Rectangle, Find Intersecting Districts, Report Area
+
+```{r task6, fig.align='center', fig.height=4, fig.width=6}
+# Build rectangle from corner coordinates, assign WGS84, reproject to Albers
+mypol <- st_sfc(
+  st_polygon(
+    list(rbind(
+      c(32, -5),
+      c(33, -5),
+      c(33, -6),
+      c(32, -6),
+      c(32, -5)   # repeat first point to close the ring
+    ))
+  ),
+  crs = 4326
+) |>
+  st_transform(crs = st_crs(roads)) |>
+  st_sf()
+
+# Find which districts overlap with mypol
+districts_intersecting <- districts_alb[
+  st_intersects(districts_alb, mypol, sparse = FALSE), ]
+
+# Plot
+par(mar = c(0, 0, 0, 0))
+plot(st_geometry(districts_alb), col = "grey")
+plot(st_geometry(districts_intersecting), col = "grey40", add = TRUE)
+plot(st_geometry(mypol), col = NA, border = "yellow", lwd = 2, add = TRUE)
+
+# Calculate area in hectares (st_area returns m2, divide by 10000)
+mypol_area_ha <- as.numeric(st_area(mypol)) / 10000
+```
+
+The area of `mypol` is **`r round(mypol_area_ha, 2)` hectares**.
+
+## Task 7 - Intersect mypol with Districts, Compute Area Stats
+
+```{r task7, fig.align='center', fig.height=4, fig.width=6}
+# Clip districts to mypol shape, standardize geometry type, add area column
+mypol_dist_int <- st_intersection(districts_alb, mypol) |>
+  st_cast("MULTIPOLYGON") |>
+  mutate(area_ha = as.numeric(st_area(geometry)) / 10000)
+
+# Plot with a different color for each piece
+par(mar = c(0, 0, 0, 0))
+plot(st_geometry(districts_alb), col = "grey")
+plot(st_geometry(mypol_dist_int),
+     col = rainbow(nrow(mypol_dist_int)),
+     add = TRUE)
+
+# Summary stats
+mean_int   <- mean(mypol_dist_int$area_ha)
+median_int <- median(mypol_dist_int$area_ha)
+```
+
+The **mean** area of intersected pieces is **`r round(mean_int, 2)` ha**,
+and the **median** is **`r round(median_int, 2)` ha**.
+
+## Task 8 - Shortest and Longest Road Segments with 50 km Buffers
+
+```{r task8, fig.align='center', fig.height=4, fig.width=6}
+# Calculate length, sort, grab first (shortest) and last (longest)
+roads_extreme <- roads |>
+  mutate(length = as.numeric(st_length(geometry))) |>
+  arrange(length) |>
+  slice(c(1, n()))
+
+# 50 km buffer around both roads (50000 meters)
+roads_extreme_buff <- st_buffer(roads_extreme, dist = 50000)
+
+# Plot
+par(mar = c(0, 0, 0, 0))
+plot(st_geometry(districts_alb), col = "grey")
+plot(st_geometry(roads_extreme_buff), col = "blue", add = TRUE)
+plot(st_geometry(roads_extreme), col = "red", lwd = 3, add = TRUE)
+```
+
+## Task 9 - Random Sample of Points in Each Buffer
+
+```{r task9, fig.align='center', fig.height=4, fig.width=6}
+set.seed(2)
+
+# Measure area of each buffer
+buff_areas <- as.numeric(st_area(roads_extreme_buff))
+
+# 10 points in smaller buffer, 50 in larger buffer
+sample_sizes <- ifelse(buff_areas == min(buff_areas), 10, 50)
+
+# Single call to st_sample with size vector
+sampled_pts <- st_sample(roads_extreme_buff, size = sample_sizes)
+
+# Same map as Task 8 with sampled points added in yellow
+par(mar = c(0, 0, 0, 0))
+plot(st_geometry(districts_alb), col = "grey")
+plot(st_geometry(roads_extreme_buff), col = "blue", add = TRUE)
+plot(st_geometry(roads_extreme), col = "red", lwd = 3, add = TRUE)
+plot(sampled_pts, col = "yellow", pch = 16, add = TRUE)
+```
+
+## Task 10 - Intersect All Roads with the Longest Road Buffer
+
+```{r task10, fig.align='center', fig.height=4, fig.width=6}
+# Get the buffer of the longest road (last row since sorted by length in Task 8)
+longest_buff <- roads_extreme_buff |>
+  slice(n())
+
+# Clip all roads to the longest road buffer
+roads_int <- st_intersection(roads, longest_buff)
+
+# Plot
+par(mar = c(0, 0, 0, 0))
+plot(st_geometry(districts_alb), col = "grey")
+plot(st_geometry(longest_buff), col = "blue", add = TRUE)
+plot(st_geometry(roads_int), col = "red", lwd = 2, add = TRUE)
+
+# Total length of intersected roads in km
+total_km <- sum(as.numeric(st_length(roads_int))) / 1000
+```
+
+The total distance of roads intersecting the longest road buffer is
+**`r round(total_km, 2)` km**.
